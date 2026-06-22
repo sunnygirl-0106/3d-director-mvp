@@ -84,6 +84,9 @@
   .empty{color:var(--dim);font-size:12px;text-align:center;padding:16px 6px;border:1px dashed var(--line);border-radius:9px}
   #toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%) translateY(16px);background:#1b2433;border:1px solid var(--accent);color:#fff;padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:60}
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .chkrow{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);padding:7px 2px;cursor:pointer;user-select:none}
+  .chkrow input{accent-color:var(--accent);cursor:pointer}
+  .hint{font-size:11px;color:#5a6573;line-height:1.55;margin:2px 2px 4px}
 </style>
 </head>
 <body>
@@ -106,6 +109,14 @@
       <button class="btn" data-add="box">＋ 方块</button>
       <button class="btn" data-add="cylinder">＋ 圆柱</button>
       <button class="btn" data-add="sphere">＋ 球体</button>
+      <h3>全景背景</h3>
+      <button class="btn" data-pano="dusk">🌇 预设 · 黄昏外景</button>
+      <button class="btn" data-pano="day">⛅ 预设 · 晴空外景</button>
+      <button class="btn" data-pano="studio">◐ 预设 · 中性影棚</button>
+      <label class="btn">⬆ 本地上传全景图<input type="file" id="panoFile" accept="image/*" style="display:none"></label>
+      <button class="btn" data-pano="none">✕ 关闭全景背景</button>
+      <label class="chkrow"><input type="checkbox" id="hideGround"> 隐藏地面与网格</label>
+      <div class="hint">支持等距柱状(2:1)全景图。开启后环绕导演视角，即可看到人偶在场景中的实际站位。<br>普通图一键转全景需生成模型，规划中。</div>
     </aside>
 
     <div id="viewport">
@@ -310,6 +321,35 @@
   function clickMode(m){const b=document.querySelector('#dock [data-m="'+m+'"]');if(b)b.click();}
 
   document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>addObject(b.dataset.add));
+
+  // ---- panorama background (360° equirectangular) ----
+  const ORIG_FOG=scene.fog;let panoTex=null;
+  function applyPano(tex){
+    tex.mapping=THREE.EquirectangularReflectionMapping;
+    if('encoding' in tex)tex.encoding=THREE.sRGBEncoding;
+    if(panoTex&&panoTex!==tex)panoTex.dispose();
+    panoTex=tex;scene.background=tex;scene.fog=null; // background not affected by fog; disable so outdoor scene stays bright
+  }
+  function clearPano(){scene.background=null;scene.fog=ORIG_FOG;if(panoTex){panoTex.dispose();panoTex=null;}toast('已关闭全景背景');}
+  // procedural equirectangular sky — horizontally seamless (clouds wrapped at the ±360° seam)
+  function genSky(kind){
+    const w=2048,h=1024,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');
+    let stops,sun=null,clouds=0,cloudCol='rgba(255,255,255,.7)';
+    if(kind==='dusk'){stops=[[0,'#191338'],[0.42,'#3a386b'],[0.5,'#c8643c'],[0.56,'#f0a356'],[0.62,'#5b3a2e'],[1,'#130c0b']];sun={x:.5,y:.53,r:120,col:'#ffd9a0'};clouds=14;cloudCol='rgba(80,45,65,.32)';}
+    else if(kind==='day'){stops=[[0,'#2b6fc4'],[0.45,'#7db4e6'],[0.52,'#cfe7f5'],[0.6,'#9fb98c'],[0.78,'#5f7a4e'],[1,'#33402a']];sun={x:.66,y:.4,r:80,col:'#fffdf2'};clouds=18;cloudCol='rgba(255,255,255,.78)';}
+    else{stops=[[0,'#3a3f47'],[0.5,'#6a7079'],[0.62,'#4a4f57'],[1,'#23262b']];}
+    const g=x.createLinearGradient(0,0,0,h);stops.forEach(s=>g.addColorStop(s[0],s[1]));x.fillStyle=g;x.fillRect(0,0,w,h);
+    if(sun){const sx=sun.x*w,sy=sun.y*h,rg=x.createRadialGradient(sx,sy,0,sx,sy,sun.r*3);rg.addColorStop(0,sun.col);rg.addColorStop(.15,sun.col);rg.addColorStop(1,'rgba(0,0,0,0)');x.globalCompositeOperation='lighter';x.fillStyle=rg;x.fillRect(0,0,w,h);x.globalCompositeOperation='source-over';}
+    for(let i=0;i<clouds;i++){const cy=h*(0.30+Math.random()*0.18),cx=Math.random()*w,cw=80+Math.random()*220,ch=18+Math.random()*30;x.fillStyle=cloudCol;[0,w,-w].forEach(dx=>{x.beginPath();x.ellipse(cx+dx,cy,cw,ch,0,0,Math.PI*2);x.fill();});}
+    if(kind==='studio'){const vg=x.createRadialGradient(w/2,h/2,h*0.2,w/2,h/2,h*0.7);vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,0,.45)');x.fillStyle=vg;x.fillRect(0,0,w,h);}
+    return new THREE.CanvasTexture(c);
+  }
+  const PANO_NAMES={dusk:'黄昏外景',day:'晴空外景',studio:'中性影棚'};
+  document.querySelectorAll('[data-pano]').forEach(b=>b.onclick=()=>{const k=b.dataset.pano;if(k==='none'){clearPano();return;}applyPano(genSky(k));toast('已应用全景背景：'+PANO_NAMES[k]);});
+  const panoLoader=new THREE.TextureLoader();
+  document.getElementById('panoFile').onchange=e=>{const f=e.target.files&&e.target.files[0];if(!f)return;const url=URL.createObjectURL(f);panoLoader.load(url,tex=>{applyPano(tex);URL.revokeObjectURL(url);toast('已应用全景背景：'+f.name);},undefined,()=>{toast('图片加载失败');URL.revokeObjectURL(url);});e.target.value='';};
+  document.getElementById('hideGround').onchange=e=>{const v=e.target.checked;ground.visible=!v;grid.visible=!v;};
+
   function resetView(){target.set(0,0.95,0);radius=8;theta=Math.PI*0.25;phi=Math.PI*0.34;updateCam();}
   document.getElementById('resetBtn2').onclick=resetView;
   document.getElementById('navg').onclick=resetView;
